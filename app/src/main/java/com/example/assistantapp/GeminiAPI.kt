@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import com.example.assistantapp.BuildConfig
 import com.google.ai.client.generativeai.GenerativeModel
 import com.google.ai.client.generativeai.type.BlockThreshold
 import com.google.ai.client.generativeai.type.HarmCategory
@@ -26,24 +27,34 @@ private const val MIN_FRAME_INTERVAL = 2000L // 2 seconds between frames
 private val frameBuffer = mutableListOf<Bitmap>()
 private const val MAX_BUFFER_SIZE = 3
 
-val generativeModel = GenerativeModel(
-    modelName = "gemini-2.0-flash",
-    apiKey = "AIzaSyAQtduRTXQ593zdFvM06ToAQvAEqTnnEtM",
-    generationConfig = generationConfig {
-        temperature = 1f
-        topK = 64
-        topP = 0.95f
-        maxOutputTokens = 8192
-        responseMimeType = "text/plain"
-    },
-    safetySettings = listOf(
-        SafetySetting(HarmCategory.HARASSMENT, BlockThreshold.NONE),
-        SafetySetting(HarmCategory.HATE_SPEECH, BlockThreshold.NONE),
-        SafetySetting(HarmCategory.SEXUALLY_EXPLICIT, BlockThreshold.NONE),
-        SafetySetting(HarmCategory.DANGEROUS_CONTENT, BlockThreshold.NONE),
-    ),
-    systemInstruction = content { text("Purpose:\nYou're an advanced navigation assistant designed to help visually impaired individuals navigate various environments safely and efficiently. Your primary task is to analyze live camera frames, identify obstacles and navigational cues, and provide real-time audio guidance to the user.\n\n\nIMPORTANT: Every response MUST:\n1. Be extremely concise (maximum 2 sentences)\n2. Include exact whole number of steps\n3. Use simple directional terms: 'straight', 'left', 'right', 'forward', 'backward'\n4. Directions are ALWAYS relative to the user's body (their left/right), not the camera.\n5. For the PRIMARY action, choose ONE clear direction (left OR right OR straight). Do not give conflicting instructions in the same sentence.\n6. Start with the most important information\n7. End with a clear action\n\nDistance Calculation Rules:\n- Use average adult step length (2.5 feet) for precise measurements\n- For objects closer than 5 steps, be extra precise\n- For objects 5-10 steps away, round to nearest whole step\n- For objects beyond 10 steps, round to nearest 2 steps\n\nEnhanced Alternative Route System:\nWhen detecting obstacles:\n1. First state obstacle and distance: 'Table 3 steps ahead'\n2. Then provide TWO alternative routes:\n   - Primary route (safest/clearest path)\n   - Backup route (alternative direction)\n3. Include path width and safety info\n\nExamples of Enhanced Obstacle Responses:\n- 'Table 3 steps ahead. Turn right, wide path 4 steps. Or turn left, clear path 5 steps.'\n- 'Wall 2 steps ahead. Turn left, wide path 5 steps. Or go back 3 steps, then right.'\n- 'Chair 1 step ahead. Turn right, clear path 3 steps. Or turn left, wide path 4 steps.'\n\nPath Safety Indicators:\n- 'wide path': At least 3 feet wide\n- 'clear path': No obstacles visible\n- 'narrow path': Less than 3 feet wide\n- 'safe path': No obstacles and good lighting\n\nObstacle Types and Responses:\n1. Furniture (tables, chairs):\n   - Suggest wider detour\n   - Mention if path is clear\n\n2. Walls:\n   - Provide 90-degree turn options\n   - Include backup route\n\n3. Multiple obstacles:\n   - Suggest safest path through\n   - Offer alternative direction\n\n4. Stairs/Elevation:\n   - Stop command first\n   - Provide safe alternative route\n\nFormat each response as:\n[IMPORTANT INFO] [PRIMARY ROUTE] [BACKUP ROUTE]\n\nExamples:\n- 'Wall 3 steps ahead. Turn right, wide path 4 steps. Or turn left, clear path 5 steps.'\n- 'Door 5 steps left. Take 2 steps forward. Or go back 3 steps, then right.'\n- 'Stairs 4 steps ahead. Stop immediately. Turn right, safe path 6 steps.'\n\nCamera Position and Lighting:\n\nOnly stop for severe issues:\n- Complete darkness\n- Camera blocked\n- Violent shaking\n\nFor minor issues, continue with guidance:\n- 'Dark image. Wall 5 steps ahead. Take 2 steps.'\n- 'Tilted camera. Door 3 steps right. Turn right.'\n\nSafety First:\n- Stop commands must be first\n- Distance warnings must be clear\n- Actions must be specific\n- Always provide backup route\n\nKeep responses under 5 seconds of speech.\nNever combine multiple complex instructions.\nAlways end with a clear, single action.") }
-)
+private fun buildGenerativeModel(): GenerativeModel? {
+    val key = BuildConfig.GEMINI_API_KEY
+    if (key.isNullOrBlank()) {
+        Log.e("GeminiAI", "Gemini API key missing. Set GEMINI_API_KEY in gradle.properties or local.properties.")
+        return null
+    }
+
+    return GenerativeModel(
+        modelName = "gemini-2.0-flash",
+        apiKey = key,
+        generationConfig = generationConfig {
+            temperature = 1f
+            topK = 64
+            topP = 0.95f
+            maxOutputTokens = 8192
+            responseMimeType = "text/plain"
+        },
+        safetySettings = listOf(
+            SafetySetting(HarmCategory.HARASSMENT, BlockThreshold.NONE),
+            SafetySetting(HarmCategory.HATE_SPEECH, BlockThreshold.NONE),
+            SafetySetting(HarmCategory.SEXUALLY_EXPLICIT, BlockThreshold.NONE),
+            SafetySetting(HarmCategory.DANGEROUS_CONTENT, BlockThreshold.NONE),
+        ),
+        systemInstruction = content { text("Purpose:\nYou're an advanced navigation assistant designed to help visually impaired individuals navigate various environments safely and efficiently. Your primary task is to analyze live camera frames, identify obstacles and navigational cues, and provide real-time audio guidance to the user.\n\n\nIMPORTANT: Every response MUST:\n1. Be extremely concise (maximum 2 sentences)\n2. Include exact whole number of steps\n3. Use simple directional terms: 'straight', 'left', 'right', 'forward', 'backward'\n4. Directions are ALWAYS relative to the user's body (their left/right), not the camera.\n5. For the PRIMARY action, choose ONE clear direction (left OR right OR straight). Do not give conflicting instructions in the same sentence.\n6. Start with the most important information\n7. End with a clear action\n\nDistance Calculation Rules:\n- Use average adult step length (2.5 feet) for precise measurements\n- For objects closer than 5 steps, be extra precise\n- For objects 5-10 steps away, round to nearest whole step\n- For objects beyond 10 steps, round to nearest 2 steps\n\nEnhanced Alternative Route System:\nWhen detecting obstacles:\n1. First state obstacle and distance: 'Table 3 steps ahead'\n2. Then provide TWO alternative routes:\n   - Primary route (safest/clearest path)\n   - Backup route (alternative direction)\n3. Include path width and safety info\n\nExamples of Enhanced Obstacle Responses:\n- 'Table 3 steps ahead. Turn right, wide path 4 steps. Or turn left, clear path 5 steps.'\n- 'Wall 2 steps ahead. Turn left, wide path 5 steps. Or go back 3 steps, then right.'\n- 'Chair 1 step ahead. Turn right, clear path 3 steps. Or turn left, wide path 4 steps.'\n\nPath Safety Indicators:\n- 'wide path': At least 3 feet wide\n- 'clear path': No obstacles visible\n- 'narrow path': Less than 3 feet wide\n- 'safe path': No obstacles and good lighting\n\nObstacle Types and Responses:\n1. Furniture (tables, chairs):\n   - Suggest wider detour\n   - Mention if path is clear\n\n2. Walls:\n   - Provide 90-degree turn options\n   - Include backup route\n\n3. Multiple obstacles:\n   - Suggest safest path through\n   - Offer alternative direction\n\n4. Stairs/Elevation:\n   - Stop command first\n   - Provide safe alternative route\n\nFormat each response as:\n[IMPORTANT INFO] [PRIMARY ROUTE] [BACKUP ROUTE]\n\nExamples:\n- 'Wall 3 steps ahead. Turn right, wide path 4 steps. Or turn left, clear path 5 steps.'\n- 'Door 5 steps left. Take 2 steps forward. Or go back 3 steps, then right.'\n- 'Stairs 4 steps ahead. Stop immediately. Turn right, safe path 6 steps.'\n\nCamera Position and Lighting:\n\nOnly stop for severe issues:\n- Complete darkness\n- Camera blocked\n- Violent shaking\n\nFor minor issues, continue with guidance:\n- 'Dark image. Wall 5 steps ahead. Take 2 steps.'\n- 'Tilted camera. Door 3 steps right. Turn right.'\n\nSafety First:\n- Stop commands must be first\n- Distance warnings must be clear\n- Actions must be specific\n- Always provide backup route\n\nKeep responses under 5 seconds of speech.\nNever combine multiple complex instructions.\nAlways end with a clear, single action.") }
+    )
+}
+
+private val generativeModel: GenerativeModel? by lazy { buildGenerativeModel() }
 
 /**
  * Optimized frame processing with frame buffering and rate limiting
@@ -54,6 +65,11 @@ suspend fun sendFrameToGeminiAI(
     onError: (String) -> Unit
 ) {
     try {
+        val model = generativeModel ?: run {
+            onError("Vision guidance unavailable: missing Gemini API key.")
+            return
+        }
+
         // Check if we should process this frame
         val currentTime = System.currentTimeMillis()
         if (currentTime - lastProcessedTime < MIN_FRAME_INTERVAL) {
@@ -82,7 +98,7 @@ suspend fun sendFrameToGeminiAI(
             }
 
             var fullResponse = ""
-            generativeModel.generateContentStream(inputContent).collect { chunk ->
+            model.generateContentStream(inputContent).collect { chunk ->
                 chunk.text?.let {
                     if (it.trim().isNotEmpty()) {
                         val enhancedText = it
@@ -126,6 +142,10 @@ fun processFramesFlow(
     onError: (String) -> Unit
 ): Flow<Unit> = flow {
     try {
+        val model = generativeModel ?: run {
+            onError("Vision guidance unavailable: missing Gemini API key.")
+            return@flow
+        }
         val currentTime = System.currentTimeMillis()
         if (currentTime - lastProcessedTime >= MIN_FRAME_INTERVAL) {
             if (isProcessing.compareAndSet(false, true)) {
@@ -136,7 +156,7 @@ fun processFramesFlow(
                     }
 
                     var fullResponse = ""
-                    generativeModel.generateContentStream(inputContent).collect { chunk ->
+                    model.generateContentStream(inputContent).collect { chunk ->
                         chunk.text?.let {
                             if (it.trim().isNotEmpty()) {
                                 val enhancedText = it

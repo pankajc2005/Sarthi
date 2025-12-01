@@ -73,7 +73,9 @@ fun BlindModeScreen(navController: NavHostController = rememberNavController()) 
     val tts = remember { mutableStateOf<TextToSpeech?>(null) }
     var lastSpokenIndex by remember { mutableStateOf(0) }
     var lastProcessedTimestamp by remember { mutableStateOf(0L) }
-    val frameInterval = 5000 // Process a frame every 5 seconds instead of 12
+    var frameIntervalMs by remember { mutableStateOf(2000L) } // Align with Gemini frame cadence
+    var recentInstructions by remember { mutableStateOf(listOf<String>()) }
+    var lastGuidanceErrorTs by remember { mutableStateOf(0L) }
     var navigationPaused by remember { mutableStateOf(false) }
     var isMicActive by remember { mutableStateOf(false) }
     var chatResponse by remember { mutableStateOf("") }
@@ -226,6 +228,14 @@ fun BlindModeScreen(navController: NavHostController = rememberNavController()) 
         }
     }
 
+    fun normalizeInstruction(text: String): String {
+        return text
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9\s]"), "")
+            .replace(Regex("\s+"), " ")
+            .trim()
+    }
+
     LaunchedEffect(context) {
         tts.value = TextToSpeech(context) { status ->
             if (status != TextToSpeech.ERROR) {
@@ -365,7 +375,7 @@ fun BlindModeScreen(navController: NavHostController = rememberNavController()) 
                 CameraPreviewWithAnalysis(
                     onImageCaptured = { imageProxy ->
                         val currentTimestamp = System.currentTimeMillis()
-                        if (currentTimestamp - lastProcessedTimestamp >= frameInterval) {
+                        if (currentTimestamp - lastProcessedTimestamp >= frameIntervalMs) {
                             coroutineScope.launch {
                                 val bitmap = imageProxy.toBitmap()
                                 if (bitmap != null) {
@@ -413,6 +423,7 @@ fun BlindModeScreen(navController: NavHostController = rememberNavController()) 
                                     if (currentTimestamp - lastProcessedTimestamp > 30000) {
                                         analysisResult = ""
                                         lastSpokenIndex = 0
+                                        recentInstructions = emptyList()
                                     }
                                     
                                     sendFrameToGeminiAI(bitmap, { partialResult ->
@@ -448,11 +459,30 @@ fun BlindModeScreen(navController: NavHostController = rememberNavController()) 
                                             // AIResponseOverlay will speak exactly this new segment so
                                             // on-screen text and voice output stay identical.
                                             val previousLength = analysisResult.length
-                                            analysisResult += " $clean"
-                                            lastSpokenIndex = previousLength
+                                            val normalized = normalizeInstruction(clean)
+                                            val isDuplicate = recentInstructions.any { existing ->
+                                                existing == normalized ||
+                                                    (existing.length > 12 && normalized.length > 12 &&
+                                                        (existing.contains(normalized) || normalized.contains(existing)))
+                                            }
+
+                                            if (!isDuplicate) {
+                                                analysisResult += " $clean"
+                                                lastSpokenIndex = previousLength
+                                                recentInstructions = (recentInstructions + normalized).takeLast(3)
+                                            }
                                         }
                                     }, { error ->
-                                        // Handle error here
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastGuidanceErrorTs > 5000) {
+                                            lastGuidanceErrorTs = now
+                                            val fallback = if (!isFlashlightOn) {
+                                                "Guidance lost. Stay still until I reconnect."
+                                            } else {
+                                                "Guidance lost. Stay put with the light on while I reconnect."
+                                            }
+                                            tts.value?.speak(fallback, TextToSpeech.QUEUE_FLUSH, null, null)
+                                        }
                                     })
                                     lastProcessedTimestamp = currentTimestamp
                                 }

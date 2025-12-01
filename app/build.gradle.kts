@@ -27,6 +27,13 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        val geminiKey = (project.findProperty("GEMINI_API_KEY") as? String).orEmpty()
+        buildConfigField(
+            "String",
+            "GEMINI_API_KEY",
+            "\"$geminiKey\""
+        )
     }
 
     buildTypes {

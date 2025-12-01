@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 
 @Composable
@@ -45,6 +48,9 @@ fun AIResponseOverlay(
     var currentIndex by remember { mutableStateOf(lastSpokenIndex) } // Track the current sentence index
     val sentences = if (response.isNotEmpty()) response.split(".") else emptyList() // Split the response into sentences or use empty list
     var lastSpokenText by remember { mutableStateOf("") } // Track the last spoken text
+    val overlayScope = rememberCoroutineScope()
+    var pendingSpeech by remember { mutableStateOf("") }
+    var speechJob by remember { mutableStateOf<Job?>(null) }
     
     // For reading mode enhancement
     val readingContent = remember { mutableStateOf(readingModeResult) }
@@ -78,6 +84,9 @@ fun AIResponseOverlay(
         if (currentMode != "assistant") {
             lastSpokenText = ""
             currentIndex = 0
+            pendingSpeech = ""
+            speechJob?.cancel()
+            speechJob = null
         }
     }
 
@@ -94,11 +103,32 @@ fun AIResponseOverlay(
     LaunchedEffect(currentMode, navigationResponse, chatResponse, readingModeResult) {
         when (currentMode) {
             "navigation" -> {
-                val newText = navigationResponse.substring(lastSpokenIndex)
-                if (newText.trim().isNotEmpty()) {
-                    // Speak exactly what is displayed, so text and audio match 1:1
-                    tts?.speak(newText, TextToSpeech.QUEUE_FLUSH, null, null)
-                    lastSpokenText = newText
+                if (navigationResponse.isNotEmpty()) {
+                    val safeIndex = lastSpokenIndex.coerceAtMost(navigationResponse.length)
+                    val newText = navigationResponse.substring(safeIndex)
+                    val trimmedText = newText.trim()
+
+                    if (trimmedText.isNotEmpty() && trimmedText != lastSpokenText.trim()) {
+                        val combinedSpeech = buildString {
+                            if (pendingSpeech.isNotBlank()) {
+                                append(pendingSpeech.trim())
+                                append(' ')
+                            }
+                            append(trimmedText)
+                        }.trim()
+
+                        pendingSpeech = combinedSpeech
+                        speechJob?.cancel()
+                        speechJob = overlayScope.launch {
+                            val speech = combinedSpeech
+                            delay(350)
+                            tts?.stop()
+                            tts?.speak(speech, TextToSpeech.QUEUE_FLUSH, null, null)
+                            lastSpokenText = speech
+                            pendingSpeech = ""
+                            speechJob = null
+                        }
+                    }
                 }
             }
             "assistant" -> {
